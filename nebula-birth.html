@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NEBULA — The Birth of a Christmas Tree</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400&display=swap" rel="stylesheet">
+<style>
+html,body{height:100%;margin:0;background:#050711;overflow:hidden;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+canvas{display:block;width:100%;height:100%}
+#title{position:fixed;left:0;right:0;bottom:15vh;text-align:center;pointer-events:none;color:#E5EEFF;font-family:'Cormorant Garamond',Georgia,serif}
+#title h1{margin:0;font-weight:300;font-size:clamp(28px,6vw,64px);letter-spacing:.7em;padding-left:.7em;opacity:0}
+#title p{margin:1em 0 0;font-weight:300;font-size:clamp(10px,1.5vw,15px);letter-spacing:.5em;padding-left:.5em;color:#91C8FF;opacity:0}
+#ui{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;gap:2px;padding:4px;border-radius:99px;background:rgba(16,28,58,.35);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);opacity:.55;transition:opacity .4s;max-width:96vw;flex-wrap:wrap;justify-content:center}
+#ui:hover{opacity:1}#ui.hide{opacity:0;pointer-events:none}
+#ui button{all:unset;cursor:pointer;color:#E5EEFF;font:400 11px/1 'Cormorant Garamond',Georgia,serif;letter-spacing:.18em;text-transform:uppercase;padding:10px 12px;border-radius:99px}
+#ui button:hover{background:rgba(145,200,255,.15)}
+</style></head><body>
+<div id="title"><h1 id="t1">NEBULA</h1><p id="t2">A MOMENT IN THE UNIVERSE</p></div>
+<div id="ui"><button id="bPlay">Pause</button><button id="bRe">Replay</button><button id="bCam">Auto Cam</button><button id="bQ">Quality</button><button id="bFs">Fullscreen</button><button id="bHide">Hide UI</button></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/shaders/CopyShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/EffectComposer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/RenderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/ShaderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script>
+// Optional audio hooks: assign Audio objects/functions; the timeline never waits for them.
+window.NEBULA={audio:{ambient:null,form:null,ignite:null,final:null}};
+const cue=n=>{try{const a=NEBULA.audio[n];a&&(a.play?a.play():a())}catch(e){}};
+
+const TAU=Math.PI*2,rnd=Math.random,clamp01=x=>Math.min(1,Math.max(0,x));
+const sm=x=>{x=clamp01(x);return x*x*(3-2*x)};
+const gauss=()=>(rnd()+rnd()+rnd()-1.5)/1.5;
+
+const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
+document.body.prepend(renderer.domElement);
+const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(42,1,.1,700);
+const U={uTime:{value:0},uForm:{value:0},uIgn:{value:0},uVis:{value:0},uSp:{value:0},uOut:{value:0},uPR:{value:1},uFocus:{value:30}};
+
+// ---------- nebula backdrop ----------
+const neb=new THREE.Mesh(new THREE.SphereGeometry(300,32,16),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,uniforms:{uTime:U.uTime,uVis:U.uVis},
+vertexShader:'varying vec3 vP;void main(){vP=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+fragmentShader:`uniform float uTime,uVis;varying vec3 vP;
+float h(vec3 p){p=fract(p*.3183+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float n(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm(vec3 p){return .5*n(p)+.25*n(p*2.)+.125*n(p*4.);}
+void main(){vec3 p=vP*2.4+vec3(uTime*.012,0.,uTime*.008);float a=fbm(p);float b=fbm(p*1.7+4.+a);
+vec3 c=mix(vec3(.012,.018,.04),vec3(.063,.11,.23),smoothstep(.25,.7,a));c+=vec3(.13,.11,.24)*smoothstep(.5,.85,b)*.3;
+gl_FragColor=vec4(c*uVis*.85,1.);}`}));
+neb.renderOrder=-1;scene.add(neb);
+
+// ---------- particles ----------
+const vs=`attribute vec3 aT;attribute vec4 aS;attribute vec3 aC;attribute float aK;
+uniform float uTime,uForm,uIgn,uVis,uSp,uOut,uPR,uFocus;varying vec3 vC;varying float vA,vSoft;
+void main(){vec3 p=position;vec3 col=aC;float a=1.,t=uTime;
+if(aK<.5){
+ float en=smoothstep(aS.x*.6,aS.x*.6+.25,uVis);
+ vec3 f=position*mix(1.8,1.,en)+vec3(sin(t*.2*aS.z+aS.y*6.),cos(t*.17*aS.z+aS.x*9.),sin(t*.23*aS.z+aS.y*4.))*.8;
+ float k=clamp((uForm-aS.x*.5)/.5,0.,1.);k=1.-pow(1.-k,3.);
+ p=mix(f,aT,k);float an=(1.-k)*(1.5+aS.z*2.);float c=cos(an),s=sin(an);p.xz=mat2(c,-s,s,c)*p.xz;
+ float h=aT.y/9.+.5;float lit=smoothstep(h,h+.12,uIgn*1.3-.1);
+ float br=.28+lit*.9;br*=.75+.25*sin(t*(1.5+aS.z)+aS.y*60.);br*=1.+.25*lit*sin(t*1.1-h*7.);
+ a=en*mix(.4,1.,k)*br;
+}else if(aK<1.5){
+ float en=smoothstep(aS.x*.85,aS.x*.85+.15,uVis);
+ p=position+vec3(sin(t*.05*aS.z+aS.y*20.),cos(t*.04*aS.z+aS.x*20.),sin(t*.03*aS.z+aS.x*9.))*1.6;
+ p=mix(p*2.,p,en)*(1.+uOut*.5);a=en*(.35+.25*sin(t*aS.z+aS.y*40.));
+}else if(aK<2.5){
+ float y=fract(aS.x+t*.02*aS.z);float r=(1.-y)*4.6*aT.x+.5;float an=y*14.+aS.y*6.283+t*.25*aS.z;
+ p=vec3(cos(an)*r,y*10.-5.,sin(an)*r)*(1.+uOut*.3);
+ a=smoothstep(0.,.08,y)*smoothstep(1.,.85,y)*uSp*.9;
+}else{
+ float l=fract(aS.x+t*.07*aS.z);vec3 d=normalize(vec3(aT.x,0.,aT.z)+vec3(.001));
+ p=aT+d*l*3.+vec3(sin(t+aS.y*9.)*.3*l,l*1.4,cos(t*.8+aS.y*7.)*.3*l);p*=1.+uOut*.3;
+ a=(1.-l)*smoothstep(0.,.08,l)*smoothstep(.3,.65,uIgn)*1.3;
+}
+vec4 mv=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*mv;
+gl_PointSize=clamp(aS.w*(aK>2.5?1.3:1.)*uPR*58./-mv.z,1.,70.);
+vSoft=clamp(abs(-mv.z-uFocus)/34.,0.,1.);vC=col;vA=a;}`;
+const fs=`varying vec3 vC;varying float vA,vSoft;
+void main(){float d=length(gl_PointCoord-.5)*2.;if(d>1.)discard;float c=exp(-d*d*mix(9.,3.,vSoft))*mix(1.,.6,vSoft);gl_FragColor=vec4(vC*c*vA,1.);}`;
+const mat=new THREE.ShaderMaterial({vertexShader:vs,fragmentShader:fs,uniforms:U,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending});
+const pal={ice:new THREE.Color('#91C8FF'),silver:new THREE.Color('#E5EEFF'),gold:new THREE.Color('#D9C49A'),violet:new THREE.Color('#A99BEF')};
+let pts=null;
+function treePt(o,onArm){
+ const h=1-Math.pow(rnd(),.85),R=4.3*Math.pow(1-h,.9)*(.86+.14*Math.cos(h*30))+.15;let ang,r;
+ if(onArm){ang=h*TAU*5+Math.floor(rnd()*3)*TAU/3+gauss()*.25;r=R*(.8+.25*rnd());}
+ else{ang=rnd()*TAU;r=R*Math.pow(rnd(),.45)*(.7+.3*rnd());}
+ r*=(1+gauss()*.08)*(1+.12*Math.sin(h*47+ang*3));
+ o[0]=Math.cos(ang)*r;o[1]=h*9-4.5;o[2]=Math.sin(ang)*r;
+}
+function build(Q){
+ if(pts){scene.remove(pts);pts.geometry.dispose();}
+ const nT=Math.floor(16000*Q),nA=Math.floor(3500*Q),nH=Math.floor(180*Q),TL=8,nK=Math.floor(260*Q),N=nT+nA+nH*TL+nK;
+ const P=new Float32Array(N*3),T=new Float32Array(N*3),S=new Float32Array(N*4),K=new Float32Array(N),C=new Float32Array(N*3);
+ let i=0;const v=[0,0,0];
+ const put=(k,fp,tp,s,c,m=1)=>{P.set(fp,i*3);T.set(tp,i*3);S.set(s,i*4);K[i]=k;C[i*3]=c.r*m;C[i*3+1]=c.g*m;C[i*3+2]=c.b*m;i++;};
+ const far=(a,b)=>{const th=rnd()*TAU,ph=Math.acos(2*rnd()-1),r=a+rnd()*b;return[r*Math.sin(ph)*Math.cos(th),r*Math.cos(ph)*.6,r*Math.sin(ph)*Math.sin(th)]};
+ for(let j=0;j<nT;j++){treePt(v,j%2===0);const q=rnd(),c=q<.06?pal.gold:q<.08?pal.violet:q<.55?pal.ice:pal.silver;
+  put(0,far(10,32),v.slice(),[rnd(),rnd(),.5+rnd(),.6+Math.pow(rnd(),3)*2.2],c,.7+.3*rnd());}
+ for(let j=0;j<nA;j++){put(1,far(6,120),[0,0,0],[rnd(),rnd(),.5+rnd(),.5+Math.pow(rnd(),4)*2.5],rnd()<.7?pal.ice:pal.silver,.35+.5*rnd());}
+ for(let j=0;j<nH;j++){const ph=rnd(),ar=rnd(),sp=.5+rnd()*1.2,ln=.9+rnd()*.6;
+  for(let t=0;t<TL;t++){const f=1-t/TL;put(2,[0,0,0],[ln,0,0],[(ph-t*.006+1)%1,ar,sp,1+f*1.4],rnd()<.5?pal.ice:pal.silver,.25+.75*f);}}
+ for(let j=0;j<nK;j++){treePt(v,rnd()<.5);v[0]*=1.05;v[2]*=1.05;put(3,[0,0,0],v.slice(),[rnd(),rnd(),.6+rnd(),2+rnd()*2],pal.gold);}
+ const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.BufferAttribute(P,3));g.setAttribute('aT',new THREE.BufferAttribute(T,3));
+ g.setAttribute('aS',new THREE.BufferAttribute(S,4));g.setAttribute('aK',new THREE.BufferAttribute(K,1));g.setAttribute('aC',new THREE.BufferAttribute(C,3));
+ pts=new THREE.Points(g,mat);pts.frustumCulled=false;scene.add(pts);
+}
+
+// ---------- star ----------
+function starTex(spikes){
+ const c=document.createElement('canvas');c.width=c.height=256;const x=c.getContext('2d');
+ let g=x.createRadialGradient(128,128,0,128,128,128);g.addColorStop(0,'rgba(255,255,255,1)');g.addColorStop(.06,'rgba(220,235,255,.9)');g.addColorStop(.25,'rgba(145,200,255,.25)');g.addColorStop(1,'rgba(145,200,255,0)');
+ x.fillStyle=g;x.fillRect(0,0,256,256);
+ if(spikes)[[0,1,1],[1,0,1],[.7,.7,.45],[.7,-.7,.45]].forEach(([dx,dy,l])=>{const L=124*l;g=x.createLinearGradient(128-dx*L,128-dy*L,128+dx*L,128+dy*L);
+  g.addColorStop(0,'rgba(200,225,255,0)');g.addColorStop(.5,'rgba(255,255,255,.95)');g.addColorStop(1,'rgba(200,225,255,0)');
+  x.strokeStyle=g;x.lineWidth=l>.9?2.5:1.5;x.beginPath();x.moveTo(128-dx*L,128-dy*L);x.lineTo(128+dx*L,128+dy*L);x.stroke();});
+ return new THREE.CanvasTexture(c);
+}
+const mkSp=(tx,col)=>{const s=new THREE.Sprite(new THREE.SpriteMaterial({map:tx,color:col,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true,opacity:0}));s.position.set(0,4.75,0);scene.add(s);return s;};
+const halo=mkSp(starTex(false),0x91C8FF),star=mkSp(starTex(true),0xE5EEFF);
+
+// ---------- post ----------
+const composer=new THREE.EffectComposer(renderer);composer.addPass(new THREE.RenderPass(scene,camera));
+const bloom=new THREE.UnrealBloomPass(new THREE.Vector2(256,256),.6,.5,.5);composer.addPass(bloom);
+const fin=new THREE.ShaderPass({uniforms:{tDiffuse:{value:null},uTime:U.uTime},vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+fragmentShader:`uniform sampler2D tDiffuse;uniform float uTime;varying vec2 vUv;
+float hs(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){vec2 d=vUv-.5;float r=dot(d,d);vec3 c;c.r=texture2D(tDiffuse,vUv+d*.012*r*4.).r;c.g=texture2D(tDiffuse,vUv).g;c.b=texture2D(tDiffuse,vUv-d*.012*r*4.).b;
+c*=smoothstep(.95,.2,length(d)*1.25);c+=(hs(vUv*vec2(1920.,1080.)+fract(uTime)*91.)-.5)*.035;gl_FragColor=vec4(max(c,0.),1.);}`});
+composer.addPass(fin);
+
+// ---------- quality / resize ----------
+const QS={low:{n:.3,pr:1,b:false},med:{n:.6,pr:1.5,b:true},high:{n:1,pr:2,b:true}},QO=['low','med','high'];
+const coarse=matchMedia('(pointer:coarse)').matches;let q=coarse?'med':'high';
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h);composer.setSize(w,h);camera.aspect=w/h;camera.fov=w<h?52:42;camera.updateProjectionMatrix();}
+function setQ(n){q=n;build(QS[n].n);const pr=Math.min(devicePixelRatio||1,QS[n].pr);renderer.setPixelRatio(pr);composer.setPixelRatio(pr);U.uPR.value=pr;bloom.enabled=QS[n].b;resize();bQ.textContent='Quality: '+n;}
+addEventListener('resize',resize);
+
+// ---------- camera ----------
+const KF=[[0,0,46,1,0],[8,14,40,2,0],[15,42,34,3.5,.5],[25,90,24,1.5,.5],[34,130,20,-.5,.5],[44,160,27,1.5,.8],[51,225,31,3.5,.5],[58,360,36,1.8,.9],[64,368,40,2,1],[72,375,42,2,1]];
+const cr=(a,b,c,d,u)=>.5*((2*b)+(-a+c)*u+(2*a-5*b+4*c-d)*u*u+(-a+3*b-3*c+d)*u*u*u);
+const camV=new THREE.Vector3(),look=new THREE.Vector3(),want=new THREE.Vector3();
+function autoCam(t,dt,snap){
+ t=Math.min(t,71.99);let i=0;while(KF[i+1][0]<=t)i++;const u=(t-KF[i][0])/(KF[i+1][0]-KF[i][0]),a=KF[Math.max(i-1,0)],b=KF[i],c=KF[i+1],d=KF[Math.min(i+2,KF.length-1)];
+ const f=k=>cr(a[k],b[k],c[k],d[k],u),az=f(1)*Math.PI/180,port=innerWidth<innerHeight?1.4:1,r=f(2)*port;
+ want.set(Math.sin(az)*r+Math.sin(t*.31)*.25,f(3)+Math.sin(t*.23)*.2,Math.cos(az)*r);look.set(0,f(4),0);
+ snap?camera.position.copy(want):camera.position.lerp(want,1-Math.exp(-dt*6));camera.lookAt(look);
+}
+const controls=new THREE.OrbitControls(camera,renderer.domElement);
+Object.assign(controls,{enableDamping:true,dampingFactor:.06,enablePan:false,minDistance:8,maxDistance:70,maxPolarAngle:Math.PI*.58,minPolarAngle:Math.PI*.2,enabled:false});controls.target.set(0,.5,0);
+
+// ---------- UI ----------
+const $=id=>document.getElementById(id);let playing=true,auto=true,t=0,fired={};
+bPlay.onclick=()=>{playing=!playing;bPlay.textContent=playing?'Pause':'Play'};
+bRe.onclick=()=>{t=0;fired={};playing=true;bPlay.textContent='Pause'};
+bCam.onclick=()=>{auto=!auto;controls.enabled=!auto;bCam.textContent=auto?'Auto Cam':'Free Cam';if(!auto){controls.target.set(0,.5,0);controls.update()}};
+bQ.onclick=()=>setQ(QO[(QO.indexOf(q)+1)%3]);
+const fsEl=document.documentElement,fsReq=fsEl.requestFullscreen||fsEl.webkitRequestFullscreen;
+if(!fsReq)bFs.style.display='none';bFs.onclick=()=>document.fullscreenElement?document.exitFullscreen():fsReq.call(fsEl);
+bHide.onclick=()=>ui.classList.add('hide');
+const show=()=>ui.classList.remove('hide');
+addEventListener('keydown',e=>{if(e.key==='h'||e.key==='H')ui.classList.toggle('hide');if(e.key===' ')bPlay.click();});
+addEventListener('dblclick',show);let lt=0;addEventListener('touchend',()=>{const n=Date.now();if(n-lt<300)show();lt=n;});
+
+// ---------- loop ----------
+let last=performance.now(),fc=0,fa=0,lowT=0,first=true;
+document.addEventListener('visibilitychange',()=>{last=performance.now()});
+function frame(now){
+ requestAnimationFrame(frame);const dt=Math.min((now-last)/1000,.05);last=now;if(playing)t+=dt;
+ U.uTime.value=t;U.uVis.value=clamp01((t-1.5)/11);U.uSp.value=sm((t-8)/8);
+ const fm=clamp01((t-13)/20);U.uForm.value=fm;U.uIgn.value=clamp01((t-31)/11);U.uOut.value=sm((t-52)/14);
+ const sv=sm((t-41.5)/3),fl=Math.exp(-Math.pow((t-43.2)/1.4,2));
+ bloom.strength=.55+1.0*fl;bloom.radius=.5;
+ const sc=(3.4+.25*Math.sin(t*1.7))*(.4+.6*sv);star.scale.setScalar(sc*(1+fl*.5));halo.scale.setScalar(sc*2.8*(1+fl*.8));
+ star.material.opacity=sv;halo.material.opacity=sv*.7;star.material.rotation=Math.sin(t*.3)*.08;
+ const e=Math.min(1,document.getElementById('t1').style.opacity);
+ t1.style.opacity=sm((t-57)/4);t2.style.opacity=sm((t-60.5)/4);
+ [[0.2,'ambient'],[13,'form'],[42.5,'ignite'],[46,'final']].forEach(([s,n])=>{if(t>=s&&!fired[n]){fired[n]=1;cue(n)}});
+ if(auto){autoCam(t,dt,first);first=false}else controls.update();
+ U.uFocus.value=camera.position.length();
+ composer.render();
+ fc++;fa+=dt;if(fa>2.5){const fps=fc/fa;fc=0;fa=0;if(fps<36&&playing){if(++lowT>=2&&q!=='low'){setQ(QO[QO.indexOf(q)-1]);lowT=0}}else lowT=0;}
+}
+setQ(q);requestAnimationFrame(frame);
+</script></body></html>
